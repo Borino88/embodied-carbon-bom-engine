@@ -1,0 +1,9 @@
+element_id,material_id,mass_kg,pathway,expected_recovery_yield,condition_uncertainty
+PORTAL-FRAME-S355,structural_steel_s355,28400,direct_reuse,0.88,0.06
+MEZZANINE-BEAMS,structural_steel_s355,11200,direct_reuse,0.82,0.08
+SLAB-REBAR,rebar_carbon_steel,9600,closed_loop_recycling,0.85,0.07
+FOUNDATION-CONCRETE,concrete_c30_37,165000,downcycling,0.75,0.10
+ROOF-PURLINS-GLULAM,glulam_structural_timber,7800,direct_reuse,0.76,0.09
+FACADE-MASONRY,clay_facing_brick,24500,direct_reuse,0.60,0.11
+CURTAINWALL-ALU,aluminum_extrusion_6063,3100,closed_loop_recycling,0.90,0.05
+MAIN-SWITCHGEAR-CU,copper_conductor_c11000,840,closed_loop_recycling,0.93,0.04

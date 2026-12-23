@@ -1,0 +1,130 @@
+name: CI & Docker Multi-Arch Publish
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*.*.*", "1.*", "latest" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-scan:
+    name: Test, Container Smoke & Trivy Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies & run pytest suite
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest httpx
+          PYTHONPATH=. python -m pytest -v tests/
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local container image for smoke test & scanning
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: bom-carbon:local
+          cache-from: type=gha
+
+      - name: Run container HTTP & CLI smoke tests
+        run: |
+          docker run -d --name bom-smoke -p 8000:8000 bom-carbon:local
+          sleep 4
+          curl -fsS http://localhost:8000/health
+          curl -fsS -X POST http://localhost:8000/v1/assess \
+            -H "Content-Type: application/json" \
+            -d '{"project_id":"CI-SMOKE","items":[{"element_id":"G1","material_id":"structural_steel_s355","mass_kg":5000,"pathway":"direct_reuse"}]}'
+          docker rm -f bom-smoke
+          docker run --rm bom-carbon:local python -m src.bom_carbon.cli --input /app/data/sample_warehouse_bom.csv
+
+      - name: Run Trivy CRITICAL vulnerability & secret scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: "bom-carbon:local"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL"
+          scanners: "vuln,secret"
+
+  publish:
+    name: Multi-Arch Build & Docker Hub Publish
+    needs: test-and-scan
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-latest
+    env:
+      HAS_DOCKER_CREDS: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+    steps:
+      - name: Checkout repository
+        if: env.HAS_DOCKER_CREDS == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        if: env.HAS_DOCKER_CREDS == 'true'
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        if: env.HAS_DOCKER_CREDS == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        if: env.HAS_DOCKER_CREDS == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME || 'borino88' }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract OCI metadata (tags & labels)
+        if: env.HAS_DOCKER_CREDS == 'true'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: borino88/embodied-carbon-bom-engine
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=1.0.0,enable={{is_default_branch}}
+            type=raw,value=1.0,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha
+
+      - name: Build and push linux/amd64 + linux/arm64 image
+        if: env.HAS_DOCKER_CREDS == 'true'
+        id: build-and-push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+      - name: Sync repository README to Docker Hub description
+        if: env.HAS_DOCKER_CREDS == 'true'
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME || 'borino88' }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: borino88/embodied-carbon-bom-engine
+          short-description: "Pre-demolition structural BoM embodied carbon (A1-A3, C1-C4, Module D) & Monte Carlo salvage microservice"

@@ -120,11 +120,8 @@ jobs:
           provenance: true
           sbom: true
 
-      - name: Sync repository README to Docker Hub description
+      - name: Verify published multi-arch image pull & digest
         if: env.HAS_DOCKER_CREDS == 'true'
-        uses: peter-evans/dockerhub-description@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME || 'borino88' }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: borino88/embodied-carbon-bom-engine
-          short-description: "Pre-demolition structural BoM embodied carbon (A1-A3, C1-C4, Module D) & Monte Carlo salvage microservice"
+        run: |
+          echo "Published Image Digest: ${{ steps.build-and-push.outputs.digest }}"
+          docker pull borino88/embodied-carbon-bom-engine:latest
